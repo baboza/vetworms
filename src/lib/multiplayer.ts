@@ -31,6 +31,18 @@ export interface RoomAction {
   timestamp: number;
 }
 
+export interface LiveMoveState {
+  turnNumber: number;
+  actorTeam: number;
+  unitIndex: number;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  aimAngleDeg: number;
+  weaponId: string;
+  timestamp: number;
+}
+
 export interface RoomPlayer {
   uid: string;
   name: string;
@@ -190,6 +202,28 @@ export async function pushRoomAction(
   await update(ref(rtdb, `rooms/${code}`), {
     lastAction: action,
   });
+}
+
+export async function pushLiveMove(
+  code: string,
+  move: LiveMoveState
+): Promise<void> {
+  if (!rtdb) return;
+  await set(ref(rtdb, `rooms/${code}/liveMove`), move);
+}
+
+export function subscribeLiveMove(
+  code: string,
+  callback: (move: LiveMoveState | null) => void
+): () => void {
+  if (!rtdb) return () => {};
+  const moveRef = ref(rtdb, `rooms/${code}/liveMove`);
+  const handler = onValue(moveRef, (snap) => {
+    callback(snap.exists() ? (snap.val() as LiveMoveState) : null);
+  });
+  return () => {
+    off(moveRef, "value", handler);
+  };
 }
 
 export async function submitLeaderboardScore(

@@ -4,7 +4,7 @@ import { VIRUSES, SQUAD_PRESETS } from "@/data/viruses";
 import { WEAPONS } from "@/data/weapons";
 import { MAP_THEMES } from "@/data/maps";
 import { sfx } from "./sound";
-import type { RoomAction } from "@/lib/multiplayer";
+import type { RoomAction, LiveMoveState } from "@/lib/multiplayer";
 
 export const SLOT_COLORS = [
   "#38bdf8",
@@ -115,6 +115,7 @@ export interface GameConfigOptions {
   onWeaponUnlocked?: (weapon: WeaponDef) => void;
   onKillAnnouncement?: (label: string) => void;
   onLocalShot?: (action: RoomAction) => void;
+  onLocalMove?: (move: LiveMoveState) => void;
   onGameOver?: (winner: number) => void;
 }
 
@@ -155,6 +156,9 @@ export class ViroWormsScene extends Phaser.Scene {
   private lastEquipSpeechTime = 0;
   private firstBloodDone = false;
   private turnKills = 0;
+  private lastMoveSentAt = 0;
+  private lastSentSignature = "";
+  private remoteWalkUntil = 0;
 
   // Turn & Input state
   private playerCount = 2;
@@ -1006,6 +1010,44 @@ export class ViroWormsScene extends Phaser.Scene {
     this.executeWeaponShot(unit, weapon, action.angleDeg, action.power);
   }
 
+  public applyRemoteMove(move: LiveMoveState) {
+    if (this.phase !== "aim") return;
+    if (move.turnNumber !== this.turnNumber) return;
+    if (move.actorTeam === this.opts.localTeam) return;
+
+    const teamUnits = this.units.filter(
+      (u) => u.team === move.actorTeam && u.alive
+    );
+    const unitIdxInAlive = teamUnits.findIndex(
+      (u) => u.index === move.unitIndex
+    );
+    if (unitIdxInAlive !== -1) {
+      this.teamUnitCursor[move.actorTeam] = unitIdxInAlive;
+    }
+
+    const unit = this.units.find(
+      (u) => u.team === move.actorTeam && u.index === move.unitIndex && u.alive
+    );
+    if (!unit) return;
+
+    const movedDist = Math.hypot(move.x - unit.x, move.y - unit.y);
+    if (movedDist > 2) {
+      this.remoteWalkUntil = this.time.now + 220;
+    }
+    this.tweens.add({
+      targets: unit,
+      x: move.x,
+      y: move.y,
+      duration: 110,
+      ease: "Linear",
+    });
+    unit.facing = move.facing;
+    unit.bodyGfx.scaleX = move.facing;
+    this.aimAngleDeg = move.aimAngleDeg;
+    this.selectedWeaponId = move.weaponId;
+    this.camFollowTarget = unit;
+  }
+
   private executeTeleport(tx: number, ty: number) {
     const active = this.getActiveUnit();
     if (!active) return;
@@ -1791,6 +1833,30 @@ export class ViroWormsScene extends Phaser.Scene {
         this.advanceTurn();
       }
       this.drawAimPreview(active);
+
+      // Throttled Real-time Position & Aim Sync for Online Multiplayer (~120ms)
+      if (
+        this.opts.mode === "online" &&
+        this.opts.onLocalMove &&
+        this.time.now - this.lastMoveSentAt > 120
+      ) {
+        const sig = `${Math.round(active.x)}_${Math.round(active.y)}_${active.facing}_${Math.round(this.aimAngleDeg)}_${active.index}_${this.selectedWeaponId}`;
+        if (sig !== this.lastSentSignature) {
+          this.lastSentSignature = sig;
+          this.lastMoveSentAt = this.time.now;
+          this.opts.onLocalMove({
+            turnNumber: this.turnNumber,
+            actorTeam: this.turnTeam,
+            unitIndex: active.index,
+            x: Math.round(active.x),
+            y: Math.round(active.y),
+            facing: active.facing,
+            aimAngleDeg: Math.round(this.aimAngleDeg),
+            weaponId: this.selectedWeaponId,
+            timestamp: Date.now(),
+          });
+        }
+      }
     } else {
       this.aimGfx.clear();
       // Host auto-skip if a remote player disconnects / stalls > 5s past turnTimer
@@ -1917,7 +1983,8 @@ export class ViroWormsScene extends Phaser.Scene {
           (this.moveLeft ||
             this.moveRight ||
             this.cursors?.left.isDown ||
-            this.cursors?.right.isDown);
+            this.cursors?.right.isDown ||
+            (!this.isLocalControlAllowed() && this.time.now < this.remoteWalkUntil));
         if (isWalking) {
           u.bodyGfx.scaleY = 1 + Math.sin(t * 3.2) * 0.1;
           u.bodyGfx.y = -Math.abs(Math.sin(t * 3.2)) * 4;

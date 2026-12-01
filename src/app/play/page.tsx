@@ -13,9 +13,12 @@ import { QUIZZES } from "@/data/quizzes";
 import { QuizQuestion, WeaponDef } from "@/data/types";
 import {
   pushRoomAction,
+  pushLiveMove,
   subscribeRoom,
+  subscribeLiveMove,
   submitLeaderboardScore,
   RoomAction,
+  LiveMoveState,
   RoomData,
 } from "@/lib/multiplayer";
 import { auth, rtdb } from "@/lib/firebase";
@@ -153,6 +156,11 @@ function PlayArenaContent() {
             pushRoomAction(roomCode, action).catch(() => {});
           }
         },
+        onLocalMove: (move: LiveMoveState) => {
+          if (mode === "online" && roomCode) {
+            pushLiveMove(roomCode, move).catch(() => {});
+          }
+        },
         onGameOver: (winner: number) => {
           const won =
             mode === "hotseat" ? true : winner === localTeam;
@@ -189,10 +197,10 @@ function PlayArenaContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Online RTDB action listener
+  // Online RTDB action & real-time movement listeners
   useEffect(() => {
     if (mode !== "online" || !roomCode) return;
-    const unsub = subscribeRoom(roomCode, (room) => {
+    const unsubRoom = subscribeRoom(roomCode, (room) => {
       if (!room?.lastAction) return;
       const act = room.lastAction;
       if (
@@ -203,7 +211,14 @@ function PlayArenaContent() {
         sceneRef.current?.applyRemoteAction(act);
       }
     });
-    return () => unsub();
+    const unsubMove = subscribeLiveMove(roomCode, (move) => {
+      if (!move) return;
+      sceneRef.current?.applyRemoteMove(move);
+    });
+    return () => {
+      unsubRoom();
+      unsubMove();
+    };
   }, [mode, roomCode, localTeam]);
 
   return (

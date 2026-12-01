@@ -4,7 +4,7 @@
   "description": "เกมยิงแนว Worms Armageddon วิชาไวรัสทางสัตวแพทย์",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#090d16",
   "theme_color": "#090d16",
   "icons": [

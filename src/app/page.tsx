@@ -681,7 +681,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
               <Smartphone className="h-4 w-4 shrink-0 text-cyan-400" />
               <span>
-                แนะนำเล่นบนมือถือใน<strong>แนวนอน (Landscape)</strong> และเก็บกล่อง{" "}
+                รองรับมือถือทั้ง<strong>แนวตั้ง (Portrait)</strong> และ<strong>แนวนอน (Landscape)</strong> — เก็บกล่อง{" "}
                 <strong className="text-emerald-400">[?]</strong> เพื่อปลดล็อกอาวุธลับ!
               </span>
             </div>
