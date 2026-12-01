@@ -1,0 +1,17 @@
+{
+  "name": "VetViro Worms - ศึกไวรัสทางสัตวแพทย์",
+  "short_name": "VetViro Worms",
+  "description": "เกมยิงแนว Worms Armageddon วิชาไวรัสทางสัตวแพทย์",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
