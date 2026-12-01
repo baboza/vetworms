@@ -306,7 +306,7 @@ function PlayArenaContent() {
 
       {hud.phase === "gameover" && hud.winner !== null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-md">
-          <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-3xl border border-amber-400/40 bg-slate-900 p-5 shadow-2xl">
+          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-3xl border border-amber-400/40 bg-slate-900 p-4 shadow-2xl">
             <div className="text-center">
               <Trophy className="mx-auto h-12 w-12 text-amber-400" />
               <h2 className="mt-2 text-2xl font-black text-white">
@@ -359,7 +359,7 @@ function PlayArenaContent() {
               )}
             </div>
 
-            <div className="mt-4 flex gap-3">
+            <div className="mt-3 flex shrink-0 gap-3">
               <button
                 onClick={() => window.location.reload()}
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-cyan-500 py-3 text-sm font-black text-slate-950 active:scale-95"
