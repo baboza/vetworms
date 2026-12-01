@@ -6,9 +6,26 @@ import { MAP_THEMES } from "@/data/maps";
 import { sfx } from "./sound";
 import type { RoomAction } from "@/lib/multiplayer";
 
+export const SLOT_COLORS = [
+  "#38bdf8",
+  "#fb7185",
+  "#34d399",
+  "#fbbf24",
+  "#c084fc",
+  "#f97316",
+  "#2dd4bf",
+  "#f472b6",
+];
+
+export interface PlayerSlotConfig {
+  name: string;
+  squadId: string;
+  customIds?: string[];
+}
+
 export interface UnitState {
   id: string;
-  team: 0 | 1;
+  team: number; // slot index 0..7
   index: number;
   virus: VirusCharacter;
   x: number;
@@ -38,7 +55,7 @@ interface ProjectileObj {
   vx: number;
   vy: number;
   weapon: WeaponDef;
-  ownerTeam: 0 | 1;
+  ownerTeam: number;
   isSubmunition?: boolean;
   splitDone?: boolean;
   age: number;
@@ -54,7 +71,7 @@ interface CrateObj {
 }
 
 export interface HudSnapshot {
-  turnTeam: 0 | 1;
+  turnTeam: number;
   turnNumber: number;
   timeLeft: number;
   wind: number;
@@ -66,8 +83,16 @@ export interface HudSnapshot {
   team0MaxHp: number;
   team1Hp: number;
   team1MaxHp: number;
+  playerScores: {
+    slot: number;
+    name: string;
+    hp: number;
+    maxHp: number;
+    color: string;
+    alive: boolean;
+  }[];
   phase: "aim" | "firing" | "settling" | "quiz" | "gameover";
-  winner: 0 | 1 | null;
+  winner: number | null;
   isMyTurn: boolean;
   activeEventBanner: string | null;
   activeUnitStatuses: string[];
@@ -77,11 +102,12 @@ export interface HudSnapshot {
 
 export interface GameConfigOptions {
   mode: "solo" | "hotseat" | "online";
-  localTeam: 0 | 1;
+  localTeam: number;
   team0SquadId: string;
   team1SquadId: string;
   customTeam0Ids?: string[];
   customTeam1Ids?: string[];
+  playerConfigs?: PlayerSlotConfig[];
   mapId: string;
   seed: number;
   onHudUpdate: (hud: HudSnapshot) => void;
@@ -89,10 +115,9 @@ export interface GameConfigOptions {
   onWeaponUnlocked?: (weapon: WeaponDef) => void;
   onKillAnnouncement?: (label: string) => void;
   onLocalShot?: (action: RoomAction) => void;
-  onGameOver?: (winner: 0 | 1) => void;
+  onGameOver?: (winner: number) => void;
 }
 
-const WORLD_W = 1600;
 const WORLD_H = 820;
 const WATER_Y = 755;
 const GRAVITY = 520;
@@ -132,15 +157,18 @@ export class ViroWormsScene extends Phaser.Scene {
   private turnKills = 0;
 
   // Turn & Input state
-  private turnTeam: 0 | 1 = 0;
+  private playerCount = 2;
+  private worldW = 1600;
+  private playerNames: string[] = ["TEAM A", "TEAM B"];
+  private turnTeam = 0;
   private turnNumber = 1;
-  private teamUnitCursor: [number, number] = [0, 0];
+  private teamUnitCursor: number[] = [0, 0];
   private phase: "aim" | "firing" | "settling" | "quiz" | "gameover" = "aim";
-  private winner: 0 | 1 | null = null;
+  private winner: number | null = null;
   private turnTimer = TURN_SECONDS;
   private wind = 0; // -120..120
   private selectedWeaponId = "spike_missile";
-  private ammoByTeam: [Record<string, number>, Record<string, number>] = [{}, {}];
+  private ammoByTeam: Record<string, number>[] = [{}, {}];
 
   // Aiming
   private aimAngleDeg = -45; // -180..180
@@ -171,9 +199,19 @@ export class ViroWormsScene extends Phaser.Scene {
     this.units = [];
     this.projectiles = [];
     this.crates = [];
+    this.playerCount =
+      data.playerConfigs && data.playerConfigs.length >= 2
+        ? Math.min(8, data.playerConfigs.length)
+        : 2;
+    this.worldW =
+      this.playerCount <= 3 ? 1600 : this.playerCount <= 5 ? 2050 : 2550;
+    this.playerNames =
+      data.playerConfigs && data.playerConfigs.length >= 2
+        ? data.playerConfigs.map((p) => p.name)
+        : ["TEAM A", "TEAM B"];
     this.turnTeam = 0;
     this.turnNumber = 1;
-    this.teamUnitCursor = [0, 0];
+    this.teamUnitCursor = new Array(this.playerCount).fill(0);
     this.phase = "aim";
     this.winner = null;
     this.turnTimer = TURN_SECONDS;
@@ -184,7 +222,9 @@ export class ViroWormsScene extends Phaser.Scene {
     WEAPONS.forEach((w) => {
       initAmmo[w.id] = w.ammo;
     });
-    this.ammoByTeam = [{ ...initAmmo }, { ...initAmmo }];
+    this.ammoByTeam = Array.from({ length: this.playerCount }, () => ({
+      ...initAmmo,
+    }));
   }
 
   private seededRandom(seed: number): number {
@@ -193,19 +233,19 @@ export class ViroWormsScene extends Phaser.Scene {
   }
 
   create() {
-    this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+    this.cameras.main.setBounds(0, 0, this.worldW, WORLD_H);
 
     // 1. Background gradient
     const bg = this.add.graphics();
     const cTop = Phaser.Display.Color.HexStringToColor(this.mapTheme.skyTop).color;
     const cBot = Phaser.Display.Color.HexStringToColor(this.mapTheme.skyBottom).color;
     bg.fillGradientStyle(cTop, cTop, cBot, cBot, 1);
-    bg.fillRect(0, 0, WORLD_W, WORLD_H);
+    bg.fillRect(0, 0, this.worldW, WORLD_H);
 
     // Subtle animated floating bio-particles in background
     this.bgDots = [];
     for (let i = 0; i < 36; i++) {
-      const px = this.seededRandom(this.opts.seed + i * 7) * WORLD_W;
+      const px = this.seededRandom(this.opts.seed + i * 7) * this.worldW;
       const py = this.seededRandom(this.opts.seed + i * 13) * (WATER_Y - 80);
       const r = 4 + this.seededRandom(this.opts.seed + i * 19) * 12;
       const dot = this.add.circle(px, py, r, 0xffffff, 0.06);
@@ -218,7 +258,7 @@ export class ViroWormsScene extends Phaser.Scene {
     }
 
     this.hazardBubbles = Array.from({ length: 18 }, () => ({
-      x: Math.random() * WORLD_W,
+      x: Math.random() * this.worldW,
       y: WATER_Y + Math.random() * 40,
       r: 2 + Math.random() * 4,
       speed: 22 + Math.random() * 35,
@@ -233,7 +273,7 @@ export class ViroWormsScene extends Phaser.Scene {
     // 4. Aiming graphics, active ring, wind particles & Hazard water
     this.windGfx = this.add.graphics().setDepth(3);
     this.windParticles = Array.from({ length: 28 }, () => ({
-      x: Math.random() * WORLD_W,
+      x: Math.random() * this.worldW,
       y: 40 + Math.random() * (WATER_Y - 100),
       len: 18 + Math.random() * 28,
       speedMul: 0.7 + Math.random() * 0.8,
@@ -264,7 +304,7 @@ export class ViroWormsScene extends Phaser.Scene {
     if (this.textures.exists("terrainTex")) {
       this.textures.remove("terrainTex");
     }
-    this.terrainTex = this.textures.createCanvas("terrainTex", WORLD_W, WORLD_H)!;
+    this.terrainTex = this.textures.createCanvas("terrainTex", this.worldW, WORLD_H)!;
     this.terrainCtx = this.terrainTex.getContext();
     const ctx = this.terrainCtx;
 
@@ -273,11 +313,11 @@ export class ViroWormsScene extends Phaser.Scene {
     const p2 = this.seededRandom(seed + 23) * Math.PI * 2;
     const p3 = this.seededRandom(seed + 37) * Math.PI * 2;
 
-    const heights: number[] = new Array(WORLD_W).fill(500);
-    for (let x = 0; x < WORLD_W; x++) {
+    const heights: number[] = new Array(this.worldW).fill(500);
+    for (let x = 0; x < this.worldW; x++) {
       // Leave edges open to fall into hazard
       const edgeDrop =
-        x < 90 ? (90 - x) * 3.5 : x > WORLD_W - 90 ? (x - (WORLD_W - 90)) * 3.5 : 0;
+        x < 90 ? (90 - x) * 3.5 : x > this.worldW - 90 ? (x - (this.worldW - 90)) * 3.5 : 0;
       const h =
         470 +
         Math.sin(x * 0.0045 + p1) * 110 +
@@ -288,35 +328,36 @@ export class ViroWormsScene extends Phaser.Scene {
     }
 
     // Draw terrain body
-    ctx.clearRect(0, 0, WORLD_W, WORLD_H);
+    ctx.clearRect(0, 0, this.worldW, WORLD_H);
     ctx.beginPath();
     ctx.moveTo(0, WORLD_H);
-    for (let x = 0; x < WORLD_W; x++) {
+    for (let x = 0; x < this.worldW; x++) {
       ctx.lineTo(x, heights[x]);
     }
-    ctx.lineTo(WORLD_W, WORLD_H);
+    ctx.lineTo(this.worldW, WORLD_H);
     ctx.closePath();
     ctx.fillStyle = this.mapTheme.terrainBody;
     ctx.fill();
 
     // Draw top crust layer (14px thick)
     ctx.beginPath();
-    for (let x = 0; x < WORLD_W; x++) {
+    for (let x = 0; x < this.worldW; x++) {
       if (x === 0) ctx.moveTo(x, heights[x]);
       else ctx.lineTo(x, heights[x]);
     }
-    for (let x = WORLD_W - 1; x >= 0; x--) {
+    for (let x = this.worldW - 1; x >= 0; x--) {
       ctx.lineTo(x, heights[x] + 16);
     }
     ctx.closePath();
     ctx.fillStyle = this.mapTheme.terrainTop;
     ctx.fill();
 
-    // Carve 2-3 small floating islands / overhangs or craters for tactical Worms feel
+    // Carve tactical caves/overhangs proportional to arena width
     ctx.globalCompositeOperation = "destination-out";
-    for (let i = 0; i < 3; i++) {
-      const cx = 350 + i * 420 + this.seededRandom(seed + i * 5) * 120;
-      const cy = heights[Math.floor(cx)] + 85;
+    const caveCount = Math.floor(this.worldW / 480);
+    for (let i = 0; i < caveCount; i++) {
+      const cx = 320 + i * 440 + this.seededRandom(seed + i * 5) * 120;
+      const cy = heights[Math.min(this.worldW - 1, Math.floor(cx))] + 85;
       ctx.beginPath();
       ctx.arc(cx, cy, 42, 0, Math.PI * 2);
       ctx.fill();
@@ -331,8 +372,8 @@ export class ViroWormsScene extends Phaser.Scene {
   }
 
   private syncTerrainAlpha() {
-    const img = this.terrainCtx.getImageData(0, 0, WORLD_W, WORLD_H).data;
-    this.terrainAlpha = new Uint8Array(WORLD_W * WORLD_H);
+    const img = this.terrainCtx.getImageData(0, 0, this.worldW, WORLD_H).data;
+    this.terrainAlpha = new Uint8Array(this.worldW * WORLD_H);
     for (let i = 0; i < this.terrainAlpha.length; i++) {
       this.terrainAlpha[i] = img[i * 4 + 3];
     }
@@ -341,8 +382,8 @@ export class ViroWormsScene extends Phaser.Scene {
   private isSolid(x: number, y: number): boolean {
     const ix = Math.floor(x);
     const iy = Math.floor(y);
-    if (ix < 0 || ix >= WORLD_W || iy < 0 || iy >= WORLD_H) return false;
-    return this.terrainAlpha[iy * WORLD_W + ix] > 60;
+    if (ix < 0 || ix >= this.worldW || iy < 0 || iy >= WORLD_H) return false;
+    return this.terrainAlpha[iy * this.worldW + ix] > 60;
   }
 
   private carveCrater(cx: number, cy: number, radius: number) {
@@ -370,7 +411,7 @@ export class ViroWormsScene extends Phaser.Scene {
     // Fast local alpha update inside bounding box
     const x0 = Math.max(0, Math.floor(cx - radius - 2));
     const y0 = Math.max(0, Math.floor(cy - radius - 2));
-    const x1 = Math.min(WORLD_W - 1, Math.ceil(cx + radius + 2));
+    const x1 = Math.min(this.worldW - 1, Math.ceil(cx + radius + 2));
     const y1 = Math.min(WORLD_H - 1, Math.ceil(cy + radius + 2));
     const r2 = radius * radius;
     for (let y = y0; y <= y1; y++) {
@@ -378,7 +419,7 @@ export class ViroWormsScene extends Phaser.Scene {
         const dx = x - cx;
         const dy = y - cy;
         if (dx * dx + dy * dy <= r2) {
-          this.terrainAlpha[y * WORLD_W + x] = 0;
+          this.terrainAlpha[y * this.worldW + x] = 0;
         }
       }
     }
@@ -392,42 +433,58 @@ export class ViroWormsScene extends Phaser.Scene {
   }
 
   private spawnTeams() {
-    const squad0 =
-      SQUAD_PRESETS.find((s) => s.id === this.opts.team0SquadId) ||
-      SQUAD_PRESETS[0];
-    const squad1 =
-      SQUAD_PRESETS.find((s) => s.id === this.opts.team1SquadId) ||
-      SQUAD_PRESETS[1];
+    const configs: PlayerSlotConfig[] =
+      this.opts.playerConfigs && this.opts.playerConfigs.length >= 2
+        ? this.opts.playerConfigs.slice(0, 8)
+        : [
+            {
+              name: "TEAM A",
+              squadId: this.opts.team0SquadId,
+              customIds: this.opts.customTeam0Ids,
+            },
+            {
+              name: "TEAM B",
+              squadId: this.opts.team1SquadId,
+              customIds: this.opts.customTeam1Ids,
+            },
+          ];
 
-    const ids0 =
-      this.opts.customTeam0Ids && this.opts.customTeam0Ids.length === 3
-        ? this.opts.customTeam0Ids
-        : squad0.virusIds;
-    const ids1 =
-      this.opts.customTeam1Ids && this.opts.customTeam1Ids.length === 3
-        ? this.opts.customTeam1Ids
-        : squad1.virusIds;
+    const unitsPerPlayer =
+      configs.length <= 3 ? 3 : configs.length === 4 ? 2 : 1;
 
-    const xs0 = [240, 560, 920];
-    const xs1 = [400, 740, 1280];
+    const toSpawn: { slot: number; idx: number; virus: VirusCharacter }[] = [];
+    for (let uIdx = 0; uIdx < unitsPerPlayer; uIdx++) {
+      configs.forEach((cfg, slot) => {
+        const sq =
+          SQUAD_PRESETS.find((s) => s.id === cfg.squadId) ||
+          SQUAD_PRESETS[slot % SQUAD_PRESETS.length];
+        const ids =
+          cfg.customIds && cfg.customIds.length === 3
+            ? cfg.customIds
+            : sq.virusIds;
+        const vid = ids[uIdx % ids.length];
+        const virus = VIRUSES.find((v) => v.id === vid) || VIRUSES[0];
+        toSpawn.push({ slot, idx: uIdx, virus });
+      });
+    }
 
-    ids0.forEach((vid, idx) => {
-      const virus = VIRUSES.find((v) => v.id === vid) || VIRUSES[0];
-      const x = xs0[idx];
+    const total = toSpawn.length;
+    const span = this.worldW - 320;
+    toSpawn.forEach((entry, i) => {
+      const jitter = (this.seededRandom(this.opts.seed + i * 31) - 0.5) * 45;
+      const x = Phaser.Math.Clamp(
+        160 + ((i + 0.5) / total) * span + jitter,
+        120,
+        this.worldW - 120
+      );
       const y = this.findSurfaceY(x);
-      this.createUnit(0, idx, virus, x, y, 1);
-    });
-
-    ids1.forEach((vid, idx) => {
-      const virus = VIRUSES.find((v) => v.id === vid) || VIRUSES[1];
-      const x = xs1[idx];
-      const y = this.findSurfaceY(x);
-      this.createUnit(1, idx, virus, x, y, -1);
+      const facing: 1 | -1 = x < this.worldW / 2 ? 1 : -1;
+      this.createUnit(entry.slot, entry.idx, entry.virus, x, y, facing);
     });
   }
 
   private createUnit(
-    team: 0 | 1,
+    team: number,
     index: number,
     virus: VirusCharacter,
     x: number,
@@ -457,12 +514,13 @@ export class ViroWormsScene extends Phaser.Scene {
         fontFamily: "sans-serif",
       })
       .setOrigin(0.5);
+    const slotHex = SLOT_COLORS[team % SLOT_COLORS.length];
     const label = this.add
       .text(0, -34, `${virus.shortName}`, {
         fontSize: "11px",
         fontFamily: "sans-serif",
         fontStyle: "bold",
-        color: team === 0 ? "#38bdf8" : "#fb7185",
+        color: slotHex,
         stroke: "#090d16",
         strokeThickness: 3,
       })
@@ -498,11 +556,13 @@ export class ViroWormsScene extends Phaser.Scene {
   private drawVirusSprite(
     gfx: Phaser.GameObjects.Graphics,
     virus: VirusCharacter,
-    team: 0 | 1
+    team: number
   ) {
     gfx.clear();
     const baseColor = Phaser.Display.Color.HexStringToColor(virus.color).color;
-    const teamRing = team === 0 ? 0x38bdf8 : 0xf43f5e;
+    const teamRing = Phaser.Display.Color.HexStringToColor(
+      SLOT_COLORS[team % SLOT_COLORS.length]
+    ).color;
 
     // Envelope outer lipid ring if enveloped
     if (virus.envelope === "enveloped") {
@@ -721,10 +781,10 @@ export class ViroWormsScene extends Phaser.Scene {
     if (this.isOverviewZoom) {
       const fitZoom = Math.max(
         0.45,
-        Math.min(cam.width / WORLD_W, cam.height / WORLD_H) * 0.96
+        Math.min(cam.width / this.worldW, cam.height / WORLD_H) * 0.96
       );
       cam.zoomTo(fitZoom, 260);
-      cam.pan(WORLD_W / 2, WORLD_H / 2, 260);
+      cam.pan(this.worldW / 2, WORLD_H / 2, 260);
       this.camFollowTarget = null;
     } else {
       cam.zoomTo(1, 260);
@@ -848,7 +908,7 @@ export class ViroWormsScene extends Phaser.Scene {
     for (let d = 20; d <= 680; d += step) {
       const rx = active.x + Math.cos(angle) * d;
       const ry = active.y + Math.sin(angle) * d;
-      if (rx < 10 || rx >= WORLD_W - 10 || ry < 10 || ry >= this.waterY) break;
+      if (rx < 10 || rx >= this.worldW - 10 || ry < 10 || ry >= this.waterY) break;
       if (this.isSolid(rx, ry)) {
         this.ammoByTeam[this.turnTeam]["budding_rope"] = ammo - 1;
         this.ropeAnchor = { x: rx, y: ry, length: Math.max(48, d * 0.85) };
@@ -930,6 +990,11 @@ export class ViroWormsScene extends Phaser.Scene {
 
   public applyRemoteAction(action: RoomAction) {
     if (action.turnNumber !== this.turnNumber) return;
+    if (action.skipped) {
+      this.spawnFloatingText(this.worldW / 2, 160, "⏭️ หมดเวลา / ข้ามเทิร์น", "#fbbf24");
+      this.advanceTurn();
+      return;
+    }
     const unit = this.units.find(
       (u) => u.team === action.actorTeam && u.index === action.unitIndex
     );
@@ -948,7 +1013,7 @@ export class ViroWormsScene extends Phaser.Scene {
     if (ammo <= 0) return;
     this.ammoByTeam[this.turnTeam]["phage_teleport"] = ammo - 1;
 
-    const safeX = Phaser.Math.Clamp(tx, 30, WORLD_W - 30);
+    const safeX = Phaser.Math.Clamp(tx, 30, this.worldW - 30);
     let safeY = Phaser.Math.Clamp(ty, 30, this.waterY - 26);
     while (this.isSolid(safeX, safeY) && safeY > 30) {
       safeY -= 4;
@@ -1021,7 +1086,7 @@ export class ViroWormsScene extends Phaser.Scene {
         const dropX = Phaser.Math.Clamp(
           targetX + (i - 1.5) * 44,
           40,
-          WORLD_W - 40
+          this.worldW - 40
         );
         const gfx = this.add
           .circle(dropX, 20 - i * 35, 7, Phaser.Display.Color.HexStringToColor(weapon.color).color)
@@ -1087,7 +1152,7 @@ export class ViroWormsScene extends Phaser.Scene {
     for (let i = 0; i < 85; i++) {
       lx += dx;
       ly += dy;
-      if (lx < 0 || lx >= WORLD_W || ly < 0 || ly >= WATER_Y) break;
+      if (lx < 0 || lx >= this.worldW || ly < 0 || ly >= WATER_Y) break;
       hitX = lx;
       hitY = ly;
       // Check unit hit
@@ -1148,7 +1213,7 @@ export class ViroWormsScene extends Phaser.Scene {
     cx: number,
     cy: number,
     weapon: WeaponDef,
-    _ownerTeam: 0 | 1
+    _ownerTeam: number
   ) {
     sfx.playExplosion(weapon.blastRadius >= 55);
     this.carveCrater(cx, cy, weapon.blastRadius);
@@ -1289,10 +1354,14 @@ export class ViroWormsScene extends Phaser.Scene {
   }
 
   private checkWinner() {
-    const alive0 = this.units.some((u) => u.team === 0 && u.alive);
-    const alive1 = this.units.some((u) => u.team === 1 && u.alive);
-    if (!alive0 || !alive1) {
-      this.winner = alive0 ? 0 : 1;
+    const aliveSlots: number[] = [];
+    for (let s = 0; s < this.playerCount; s++) {
+      if (this.units.some((u) => u.team === s && u.alive)) {
+        aliveSlots.push(s);
+      }
+    }
+    if (aliveSlots.length <= 1) {
+      this.winner = aliveSlots[0] ?? 0;
       this.phase = "gameover";
       this.emitHud();
       if (this.opts.onGameOver) this.opts.onGameOver(this.winner);
@@ -1410,7 +1479,7 @@ export class ViroWormsScene extends Phaser.Scene {
   }
 
   private spawnCrate() {
-    const x = 220 + Math.random() * (WORLD_W - 440);
+    const x = 220 + Math.random() * (this.worldW - 440);
     const box = this.add.container(x, 24).setDepth(18);
     const g = this.add.graphics();
     g.fillStyle(0x10b981, 1);
@@ -1496,7 +1565,7 @@ export class ViroWormsScene extends Phaser.Scene {
           const bug = this.add.circle(20 - i * 35, swarmY + (Math.random() - 0.5) * 50, 4, 0xfacc15, 0.9).setDepth(35);
           this.tweens.add({
             targets: bug,
-            x: WORLD_W + 40,
+            x: this.worldW + 40,
             duration: 2400,
             onComplete: () => bug.destroy(),
           });
@@ -1529,7 +1598,14 @@ export class ViroWormsScene extends Phaser.Scene {
     this.turnKills = 0;
     this.lastTickSecond = -1;
 
-    this.turnTeam = this.turnTeam === 0 ? 1 : 0;
+    this.turnTeam = (this.turnTeam + 1) % this.playerCount;
+    for (let step = 0; step < this.playerCount; step++) {
+      const candidate = (this.turnTeam + step) % this.playerCount;
+      if (this.units.some((u) => u.team === candidate && u.alive)) {
+        this.turnTeam = candidate;
+        break;
+      }
+    }
     this.turnNumber += 1;
     this.teamUnitCursor[this.turnTeam] += 1;
     this.turnTimer = TURN_SECONDS;
@@ -1663,7 +1739,7 @@ export class ViroWormsScene extends Phaser.Scene {
         } else {
           const speedMul = active.statuses.paralysis > 0 ? 0.45 : 1.0;
           const nx = active.x + dir * active.virus.speed * speedMul * dt;
-          if (nx > 20 && nx < WORLD_W - 20) {
+          if (nx > 20 && nx < this.worldW - 20) {
             // Step up slope up to 10px
             let stepped = false;
             for (let stepY = 0; stepY <= 10; stepY++) {
@@ -1697,11 +1773,51 @@ export class ViroWormsScene extends Phaser.Scene {
       }
       if (this.turnTimer <= 0) {
         this.turnTimer = 0;
+        if (this.opts.mode === "online" && this.opts.onLocalShot) {
+          this.opts.onLocalShot({
+            turnNumber: this.turnNumber,
+            actorTeam: this.turnTeam,
+            unitIndex: active.index,
+            weaponId: "spike_missile",
+            angleDeg: 0,
+            power: 0,
+            startX: active.x,
+            startY: active.y,
+            wind: this.wind,
+            skipped: true,
+            timestamp: Date.now(),
+          });
+        }
         this.advanceTurn();
       }
       this.drawAimPreview(active);
     } else {
       this.aimGfx.clear();
+      // Host auto-skip if a remote player disconnects / stalls > 5s past turnTimer
+      if (
+        this.phase === "aim" &&
+        this.opts.mode === "online" &&
+        this.opts.localTeam === 0
+      ) {
+        this.turnTimer -= dt;
+        if (this.turnTimer <= -5) {
+          this.turnTimer = 0;
+          this.opts.onLocalShot?.({
+            turnNumber: this.turnNumber,
+            actorTeam: this.turnTeam,
+            unitIndex: 0,
+            weaponId: "spike_missile",
+            angleDeg: 0,
+            power: 0,
+            startX: 0,
+            startY: 0,
+            wind: this.wind,
+            skipped: true,
+            timestamp: Date.now(),
+          });
+          this.advanceTurn();
+        }
+      }
     }
 
     // 3. Unit physics (gravity & terrain collision)
@@ -1739,7 +1855,7 @@ export class ViroWormsScene extends Phaser.Scene {
         const ny = u.y + u.vy * dt;
 
         // Horizontal bounds
-        if (nx > 16 && nx < WORLD_W - 16 && !this.isSolid(nx, u.y)) {
+        if (nx > 16 && nx < this.worldW - 16 && !this.isSolid(nx, u.y)) {
           u.x = nx;
         } else {
           u.vx *= -0.2;
@@ -1904,7 +2020,7 @@ export class ViroWormsScene extends Phaser.Scene {
         continue;
       }
 
-      if (p.x < -50 || p.x > WORLD_W + 50 || p.y >= this.waterY) {
+      if (p.x < -50 || p.x > this.worldW + 50 || p.y >= this.waterY) {
         if (p.y >= this.waterY) this.spawnWaterSplash(p.x, this.waterY);
         p.gfx.destroy();
         this.projectiles.splice(i, 1);
@@ -2011,8 +2127,8 @@ export class ViroWormsScene extends Phaser.Scene {
     const speed = this.wind * 2.6;
     for (const wp of this.windParticles) {
       wp.x += speed * wp.speedMul * dt;
-      if (wp.x > WORLD_W + 40) wp.x = -40;
-      else if (wp.x < -40) wp.x = WORLD_W + 40;
+      if (wp.x > this.worldW + 40) wp.x = -40;
+      else if (wp.x < -40) wp.x = this.worldW + 40;
 
       const streakLen = wp.len * Math.min(1.8, 0.5 + Math.abs(this.wind) / 70);
       const dir = this.wind >= 0 ? 1 : -1;
@@ -2053,11 +2169,11 @@ export class ViroWormsScene extends Phaser.Scene {
     this.waterGfx.fillStyle(col, 0.55);
     this.waterGfx.beginPath();
     this.waterGfx.moveTo(0, WORLD_H);
-    for (let x = 0; x <= WORLD_W; x += 40) {
+    for (let x = 0; x <= this.worldW; x += 40) {
       const wy = this.waterY + Math.sin(x * 0.02 + this.waterPhase) * 6;
       this.waterGfx.lineTo(x, wy);
     }
-    this.waterGfx.lineTo(WORLD_W, WORLD_H);
+    this.waterGfx.lineTo(this.worldW, WORLD_H);
     this.waterGfx.closePath();
     this.waterGfx.fillPath();
 
@@ -2066,7 +2182,7 @@ export class ViroWormsScene extends Phaser.Scene {
       b.y -= b.speed * dt;
       if (b.y < this.waterY - 22) {
         b.y = WORLD_H - 10;
-        b.x = Math.random() * WORLD_W;
+        b.x = Math.random() * this.worldW;
       }
       this.waterGfx.fillStyle(0xffffff, 0.35);
       this.waterGfx.fillCircle(b.x, b.y, b.r);
@@ -2077,6 +2193,17 @@ export class ViroWormsScene extends Phaser.Scene {
     const active = this.getActiveUnit();
     const t0 = this.units.filter((u) => u.team === 0);
     const t1 = this.units.filter((u) => u.team === 1);
+    const playerScores = Array.from({ length: this.playerCount }, (_, slot) => {
+      const slotUnits = this.units.filter((u) => u.team === slot);
+      return {
+        slot,
+        name: this.playerNames[slot] || `P${slot + 1}`,
+        hp: slotUnits.reduce((s, u) => s + (u.alive ? u.hp : 0), 0),
+        maxHp: slotUnits.reduce((s, u) => s + u.virus.maxHp, 0),
+        color: SLOT_COLORS[slot % SLOT_COLORS.length],
+        alive: slotUnits.some((u) => u.alive),
+      };
+    });
     const activeStatuses: string[] = [];
     if (active) {
       if (active.statuses.burn > 0) activeStatuses.push("🔥 High Fever");
@@ -2086,7 +2213,7 @@ export class ViroWormsScene extends Phaser.Scene {
     this.opts.onHudUpdate({
       turnTeam: this.turnTeam,
       turnNumber: this.turnNumber,
-      timeLeft: Math.ceil(this.turnTimer),
+      timeLeft: Math.max(0, Math.ceil(this.turnTimer)),
       wind: Math.round(this.wind),
       activeUnitName: active ? active.virus.name : "-",
       activeUnitVirus: active ? active.virus : null,
@@ -2096,6 +2223,7 @@ export class ViroWormsScene extends Phaser.Scene {
       team0MaxHp: t0.reduce((s, u) => s + u.virus.maxHp, 0),
       team1Hp: t1.reduce((s, u) => s + (u.alive ? u.hp : 0), 0),
       team1MaxHp: t1.reduce((s, u) => s + u.virus.maxHp, 0),
+      playerScores,
       phase: this.phase,
       winner: this.winner,
       isMyTurn: this.isLocalControlAllowed(),

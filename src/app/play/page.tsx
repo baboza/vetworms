@@ -3,7 +3,11 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type * as PhaserType from "phaser";
-import type { ViroWormsScene, HudSnapshot } from "@/game/ViroWormsScene";
+import type {
+  ViroWormsScene,
+  HudSnapshot,
+  PlayerSlotConfig,
+} from "@/game/ViroWormsScene";
 import { sfx } from "@/game/sound";
 import { QUIZZES } from "@/data/quizzes";
 import { QuizQuestion, WeaponDef } from "@/data/types";
@@ -12,8 +16,10 @@ import {
   subscribeRoom,
   submitLeaderboardScore,
   RoomAction,
+  RoomData,
 } from "@/lib/multiplayer";
-import { auth } from "@/lib/firebase";
+import { auth, rtdb } from "@/lib/firebase";
+import { ref as dbRef, get as dbGet } from "firebase/database";
 import GameHUD from "@/components/GameHUD";
 import QuizModal from "@/components/QuizModal";
 import CodexModal from "@/components/CodexModal";
@@ -32,6 +38,7 @@ const INITIAL_HUD: HudSnapshot = {
   team0MaxHp: 300,
   team1Hp: 300,
   team1MaxHp: 300,
+  playerScores: [],
   phase: "aim",
   winner: null,
   isMyTurn: true,
@@ -46,7 +53,7 @@ function PlayArenaContent() {
   const params = useSearchParams();
 
   const mode = (params.get("mode") as "solo" | "hotseat" | "online") || "solo";
-  const localTeam = (Number(params.get("team") || "0") as 0 | 1) || 0;
+  const localTeam = Number(params.get("team") || "0") || 0;
   const squad0 = params.get("s0") || "enveloped_strike";
   const squad1 = params.get("s1") || "naked_tanks";
   const custom0Param = params.get("c0");
@@ -79,6 +86,25 @@ function PlayArenaContent() {
     let destroyed = false;
 
     async function initPhaser() {
+      let playerConfigs: PlayerSlotConfig[] | undefined = undefined;
+      if (mode === "online" && roomCode && rtdb) {
+        try {
+          const snap = await dbGet(dbRef(rtdb, `rooms/${roomCode}`));
+          if (snap.exists()) {
+            const room = snap.val() as RoomData;
+            playerConfigs = Object.values(room.players || {})
+              .sort((a, b) => a.slot - b.slot)
+              .map((p) => ({
+                name: p.name,
+                squadId: p.squadId,
+                customIds: p.customIds,
+              }));
+          }
+        } catch {
+          // fallback to 2-player default
+        }
+      }
+
       const Phaser = await import("phaser");
       const { ViroWormsScene } = await import("@/game/ViroWormsScene");
       if (destroyed || !containerRef.current) return;
@@ -106,6 +132,7 @@ function PlayArenaContent() {
         team0SquadId: squad0,
         team1SquadId: squad1,
         customTeam0Ids,
+        playerConfigs,
         mapId,
         seed,
         onHudUpdate: (snap: HudSnapshot) => setHud(snap),
@@ -126,7 +153,7 @@ function PlayArenaContent() {
             pushRoomAction(roomCode, action).catch(() => {});
           }
         },
-        onGameOver: (winner: 0 | 1) => {
+        onGameOver: (winner: number) => {
           const won =
             mode === "hotseat" ? true : winner === localTeam;
           const correctTotal = quizCorrectRef.current;
@@ -268,7 +295,11 @@ function PlayArenaContent() {
             <div className="text-center">
               <Trophy className="mx-auto h-12 w-12 text-amber-400" />
               <h2 className="mt-2 text-2xl font-black text-white">
-                {hud.winner === 0 ? "TEAM A ชนะ!" : "TEAM B ชนะ!"}
+                {hud.playerScores[hud.winner]?.name
+                  ? `${hud.playerScores[hud.winner].name} ชนะ!`
+                  : hud.winner === 0
+                  ? "TEAM A ชนะ!"
+                  : "TEAM B ชนะ!"}
               </h2>
               <p className="mt-1 text-xs text-slate-300">
                 คะแนน Quiz รวม: {quizCorrectCount} / {quizHistory.length} ข้อ

@@ -66,21 +66,49 @@ export default function GameHUD({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 sm:p-3">
-      {/* Top Bar: Teams HP + Timer + Wind */}
-      <div className="flex items-start justify-between gap-2">
-        {/* Team 0 */}
-        <div className="pointer-events-auto flex w-36 flex-col gap-1 rounded-xl border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1.5 backdrop-blur-md sm:w-52">
-          <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-            <span>TEAM A {hud.turnTeam === 0 ? "●" : ""}</span>
-            <span>{hud.team0Hp} HP</span>
+      {/* Top Bar: Teams HP (or Multi-Player 2-8 Strip) + Timer + Wind */}
+      <div className="flex flex-col gap-1.5">
+        {hud.playerScores.length > 2 && (
+          <div className="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-950/85 px-2.5 py-1 backdrop-blur-md">
+            {hud.playerScores.map((ps) => (
+              <div
+                key={ps.slot}
+                className={`flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                  hud.turnTeam === ps.slot
+                    ? "bg-slate-800 ring-1 ring-cyan-400"
+                    : "bg-slate-900/60"
+                } ${!ps.alive ? "opacity-40 line-through" : ""}`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: ps.color }}
+                />
+                <span className="max-w-[65px] truncate text-white">
+                  {ps.name}
+                </span>
+                <span className="text-emerald-300">{ps.hp}</span>
+              </div>
+            ))}
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
-              style={{ width: `${t0Pct}%` }}
-            />
-          </div>
-        </div>
+        )}
+        <div className="flex items-start justify-between gap-2">
+          {/* Team 0 (shown in 2-player mode) */}
+          {hud.playerScores.length <= 2 ? (
+            <div className="pointer-events-auto flex w-36 flex-col gap-1 rounded-xl border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1.5 backdrop-blur-md sm:w-52">
+              <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300">
+                <span>TEAM A {hud.turnTeam === 0 ? "●" : ""}</span>
+                <span>{hud.team0Hp} HP</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
+                  style={{ width: `${t0Pct}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div />
+          )}
 
         {/* Center Status: Timer & Wind */}
         <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/85 px-3 py-1.5 backdrop-blur-md">
@@ -169,19 +197,24 @@ export default function GameHUD({
           </button>
         </div>
 
-        {/* Team 1 */}
-        <div className="pointer-events-auto flex w-36 flex-col gap-1 rounded-xl border border-rose-500/30 bg-slate-950/80 px-2.5 py-1.5 backdrop-blur-md sm:w-52">
-          <div className="flex items-center justify-between text-[11px] font-bold text-rose-300">
-            <span>{hud.team1Hp} HP</span>
-            <span>{hud.turnTeam === 1 ? "● " : ""}TEAM B</span>
+        {/* Team 1 (shown in 2-player mode) */}
+        {hud.playerScores.length <= 2 ? (
+          <div className="pointer-events-auto flex w-36 flex-col gap-1 rounded-xl border border-rose-500/30 bg-slate-950/80 px-2.5 py-1.5 backdrop-blur-md sm:w-52">
+            <div className="flex items-center justify-between text-[11px] font-bold text-rose-300">
+              <span>{hud.team1Hp} HP</span>
+              <span>{hud.turnTeam === 1 ? "● " : ""}TEAM B</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-gradient-to-r from-rose-500 to-orange-400 transition-all"
+                style={{ width: `${t1Pct}%` }}
+              />
+            </div>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full bg-gradient-to-r from-rose-500 to-orange-400 transition-all"
-              style={{ width: `${t1Pct}%` }}
-            />
-          </div>
-        </div>
+        ) : (
+          <div />
+        )}
+      </div>
       </div>
 
       {/* Active Virus Info Pill & Event Banner */}

@@ -5,7 +5,6 @@ import {
   update,
   onValue,
   off,
-  Unsubscribe,
 } from "firebase/database";
 import {
   collection,
@@ -20,7 +19,7 @@ import { rtdb, firestore, ensureAnonAuth, isFirebaseConfigured } from "./firebas
 
 export interface RoomAction {
   turnNumber: number;
-  actorTeam: 0 | 1;
+  actorTeam: number; // slot index 0..7
   unitIndex: number;
   weaponId: string;
   angleDeg: number;
@@ -28,20 +27,27 @@ export interface RoomAction {
   startX: number;
   startY: number;
   wind: number;
+  skipped?: boolean;
   timestamp: number;
+}
+
+export interface RoomPlayer {
+  uid: string;
+  name: string;
+  slot: number;
+  squadId: string;
+  customIds?: string[];
+  joinedAt: number;
 }
 
 export interface RoomData {
   code: string;
   hostId: string;
-  guestId: string | null;
-  hostName: string;
-  guestName: string | null;
-  hostSquadId: string;
-  guestSquadId: string;
+  maxPlayers: number;
   mapId: string;
   seed: number;
   status: "waiting" | "playing" | "finished";
+  players: Record<string, RoomPlayer>;
   lastAction: RoomAction | null;
   createdAt: number;
 }
@@ -69,24 +75,31 @@ function generateRoomCode(): string {
 export async function createOnlineRoom(
   hostName: string,
   hostSquadId: string,
-  mapId: string
+  mapId: string,
+  maxPlayers = 4,
+  customIds?: string[]
 ): Promise<RoomData> {
   if (!rtdb || !isFirebaseConfigured) {
     throw new Error("ยังไม่ได้ตั้งค่า Firebase (.env.local)");
   }
   const uid = await ensureAnonAuth();
   const code = generateRoomCode();
+  const hostPlayer: RoomPlayer = {
+    uid,
+    name: hostName || "Dr. Vet (Host)",
+    slot: 0,
+    squadId: hostSquadId,
+    ...(customIds && customIds.length === 3 ? { customIds } : {}),
+    joinedAt: Date.now(),
+  };
   const room: RoomData = {
     code,
     hostId: uid,
-    guestId: null,
-    hostName: hostName || "Dr. Vet (Host)",
-    guestName: null,
-    hostSquadId,
-    guestSquadId: "naked_tanks",
+    maxPlayers: Math.min(8, Math.max(2, maxPlayers)),
     mapId,
     seed: Math.floor(Math.random() * 100000),
     status: "waiting",
+    players: { [uid]: hostPlayer },
     lastAction: null,
     createdAt: Date.now(),
   };
@@ -97,8 +110,9 @@ export async function createOnlineRoom(
 export async function joinOnlineRoom(
   code: string,
   guestName: string,
-  guestSquadId: string
-): Promise<RoomData> {
+  guestSquadId: string,
+  customIds?: string[]
+): Promise<{ room: RoomData; mySlot: number }> {
   if (!rtdb || !isFirebaseConfigured) {
     throw new Error("ยังไม่ได้ตั้งค่า Firebase (.env.local)");
   }
@@ -110,22 +124,48 @@ export async function joinOnlineRoom(
     throw new Error(`ไม่พบห้องรหัส ${cleanCode}`);
   }
   const room = snap.val() as RoomData;
-  if (room.guestId && room.guestId !== uid) {
-    throw new Error("ห้องนี้มีผู้เล่นครบ 2 คนแล้ว");
+  const players = room.players || {};
+
+  // Re-join if already in room
+  if (players[uid]) {
+    return { room, mySlot: players[uid].slot };
   }
-  await update(roomRef, {
-    guestId: uid,
-    guestName: guestName || "Challenger",
-    guestSquadId,
-    status: "playing",
-  });
-  return {
-    ...room,
-    guestId: uid,
-    guestName: guestName || "Challenger",
-    guestSquadId,
-    status: "playing",
+
+  if (room.status !== "waiting") {
+    throw new Error("ห้องนี้เริ่มเกมไปแล้ว");
+  }
+
+  const count = Object.keys(players).length;
+  if (count >= (room.maxPlayers || 8)) {
+    throw new Error(`ห้องนี้เต็มแล้ว (${count}/${room.maxPlayers} คน)`);
+  }
+
+  const usedSlots = new Set(Object.values(players).map((p) => p.slot));
+  let nextSlot = 0;
+  while (usedSlots.has(nextSlot)) nextSlot++;
+
+  const newPlayer: RoomPlayer = {
+    uid,
+    name: guestName || `Player ${nextSlot + 1}`,
+    slot: nextSlot,
+    squadId: guestSquadId,
+    ...(customIds && customIds.length === 3 ? { customIds } : {}),
+    joinedAt: Date.now(),
   };
+
+  await set(ref(rtdb, `rooms/${cleanCode}/players/${uid}`), newPlayer);
+  return {
+    room: {
+      ...room,
+      players: { ...players, [uid]: newPlayer },
+    },
+    mySlot: nextSlot,
+  };
+}
+
+export async function startOnlineRoom(code: string): Promise<void> {
+  if (!rtdb) return;
+  await update(ref(rtdb, `rooms/${code}`), { status: "playing" });
 }
 
 export function subscribeRoom(
@@ -155,7 +195,6 @@ export async function pushRoomAction(
 export async function submitLeaderboardScore(
   entry: Omit<LeaderboardEntry, "id">
 ): Promise<void> {
-  // Always save locally as well
   try {
     const existing = JSON.parse(
       localStorage.getItem("vetviro_leaderboard") || "[]"
@@ -183,13 +222,13 @@ export async function submitLeaderboardScore(
   }
 }
 
-export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
+export async function fetchLeaderboard(maxRows = 50): Promise<LeaderboardEntry[]> {
   if (firestore && isFirebaseConfigured) {
     try {
       const q = query(
         collection(firestore, "leaderboard"),
         orderBy("score", "desc"),
-        limit(15)
+        limit(maxRows)
       );
       const snap = await getDocs(q);
       return snap.docs.map((d) => ({
@@ -201,9 +240,11 @@ export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
     }
   }
   try {
-    return JSON.parse(
-      localStorage.getItem("vetviro_leaderboard") || "[]"
-    ) as LeaderboardEntry[];
+    return (
+      JSON.parse(
+        localStorage.getItem("vetviro_leaderboard") || "[]"
+      ) as LeaderboardEntry[]
+    ).slice(0, maxRows);
   } catch {
     return [];
   }
