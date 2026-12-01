@@ -319,29 +319,15 @@ export default function HomePage() {
                   <button
                     key={m.id}
                     onClick={() => setMapId(m.id)}
-                    className={`overflow-hidden rounded-xl border text-left transition ${
+                    className={`rounded-xl border px-3 py-2.5 text-left transition ${
                       mapId === m.id
-                        ? "border-emerald-400 ring-1 ring-emerald-400/50"
-                        : "border-slate-800"
+                        ? "border-emerald-400 bg-emerald-950/40 text-white"
+                        : "border-slate-800 bg-slate-950/70 text-slate-300"
                     }`}
                   >
-                    <div
-                      className="relative h-7 w-full"
-                      style={{
-                        background: `linear-gradient(to bottom, ${m.skyTop}, ${m.skyBottom})`,
-                      }}
-                    >
-                      <div
-                        className="absolute bottom-1.5 left-0 right-0 h-2 rounded-t-full opacity-90"
-                        style={{ backgroundColor: m.terrainTop }}
-                      />
-                      <div
-                        className="absolute bottom-0 left-0 right-0 h-1.5 opacity-85"
-                        style={{ backgroundColor: m.hazardColor }}
-                      />
-                    </div>
-                    <div className="bg-slate-950/85 px-2.5 py-2 text-xs font-bold text-white">
-                      {m.nameThai}
+                    <div className="text-xs font-bold">{m.nameThai}</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      {m.chapter}
                     </div>
                   </button>
                 ))}
